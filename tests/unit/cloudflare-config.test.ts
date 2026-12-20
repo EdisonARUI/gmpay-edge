@@ -151,7 +151,7 @@ if (tool === "vite" && args[0] === "build") {
 				dead_letter_queue: "gmpay-edge-payments-dlq",
 			},
 		]);
-		expect(config.triggers?.crons).toEqual(["*/15 * * * *"]);
+		expect(config.triggers?.crons).toEqual(["* * * * *"]);
 	});
 
 	it("keeps deployment commands direct", async () => {

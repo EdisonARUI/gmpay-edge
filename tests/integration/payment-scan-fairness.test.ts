@@ -320,6 +320,134 @@ describe("payment scan scheduling fairness", () => {
 			["priority-usdt-c", "priority-trx-c"],
 		]);
 	});
+
+	it("applies tiered scan cadences across confirming, terminal, and Alchemy-covered pending orders", async () => {
+		const now = Date.now();
+		const twoMinutesAgo = now - 120_000;
+		const twentyMinutesAgo = now - 20 * 60_000;
+		await db.batch([
+			db.prepare("UPDATE orders SET status = 'expired', updated_at = 0"),
+			db.prepare(
+				"UPDATE system_settings SET value = '20' WHERE key = 'payments.scan_batch_size'",
+			),
+			db
+				.prepare(
+					"INSERT OR IGNORE INTO payment_rails (code, name, kind, adapter, created_at, updated_at) VALUES ('bsc', 'BSC', 'chain', 'evm', ?, ?)",
+				)
+				.bind(now, now),
+			db
+				.prepare(
+					"INSERT OR IGNORE INTO payment_assets (id, rail_code, code, symbol, kind, contract_address, decimals, created_at, updated_at) VALUES ('asset-bsc-usdc', 'bsc', 'USDC', 'USDC', 'token', '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d', 18, ?, ?)",
+				)
+				.bind(now, now),
+			db
+				.prepare(
+					"INSERT OR IGNORE INTO receiving_methods (id, name, rail_code, target_type, target_value, normalized_target_value, enabled, created_at, updated_at) VALUES ('method-bsc', 'Primary BSC', 'bsc', 'address', '0x1111111111111111111111111111111111111111', '0x1111111111111111111111111111111111111111', 1, ?, ?)",
+				)
+				.bind(now, now),
+			db
+				.prepare(
+					`INSERT OR REPLACE INTO payment_ingresses
+					 (id, name, type, transport, provider, network, external_network, external_source_id,
+					  config_encrypted, mode, enabled, health_status, created_at, updated_at)
+					 VALUES ('alchemy-bsc-active', 'Alchemy BSC', 'provider_webhook', 'webhook', 'alchemy', 'bsc', 'BNB_MAINNET',
+					  'wh_bsc_test', 'encrypted', 'active', 1, 'healthy', ?, ?)`,
+				)
+				.bind(now, now),
+			// 1. Confirming on healthy active Alchemy chain (scanned 2m ago -> MUST scan at 1m cadence)
+			db
+				.prepare(
+					"INSERT INTO orders (id, external_order_id, status, amount_minor, currency, currency_decimals, payment_asset_id, received_amount_units, expires_at, last_payment_scan_at, created_at, updated_at) VALUES ('tier-confirming-alchemy', 'tier-confirming-alchemy', 'confirming', '100', 'USD', 2, 'asset-bsc-usdc', '1000000', ?, ?, ?, ?)",
+				)
+				.bind(now + 600_000, twoMinutesAgo, now, now),
+			db
+				.prepare(
+					`INSERT INTO order_payment_snapshots
+					 (order_id, receiving_method_id, receiving_method_name, rail_code, rail_kind,
+					  asset_id, asset_code, decimals, target_value, connection_id, adapter,
+					  required_confirmations, expected_amount_units, created_at)
+					 VALUES ('tier-confirming-alchemy', 'method-bsc', 'Primary BSC', 'bsc', 'chain', 'asset-bsc-usdc', 'USDC', 18,
+					  '0x1111111111111111111111111111111111111111', 'connection', 'evm', 12, '1000000', ?)`,
+				)
+				.bind(now),
+			// 2. Pending on healthy active Alchemy chain (scanned 2m ago -> MUST NOT scan until 15m)
+			db
+				.prepare(
+					"INSERT INTO orders (id, external_order_id, status, amount_minor, currency, currency_decimals, payment_asset_id, received_amount_units, expires_at, last_payment_scan_at, created_at, updated_at) VALUES ('tier-pending-alchemy-fresh', 'tier-pending-alchemy-fresh', 'pending', '100', 'USD', 2, 'asset-bsc-usdc', '0', ?, ?, ?, ?)",
+				)
+				.bind(now + 600_000, twoMinutesAgo, now, now),
+			db
+				.prepare(
+					`INSERT INTO order_payment_snapshots
+					 (order_id, receiving_method_id, receiving_method_name, rail_code, rail_kind,
+					  asset_id, asset_code, decimals, target_value, connection_id, adapter,
+					  required_confirmations, expected_amount_units, created_at)
+					 VALUES ('tier-pending-alchemy-fresh', 'method-bsc', 'Primary BSC', 'bsc', 'chain', 'asset-bsc-usdc', 'USDC', 18,
+					  '0x1111111111111111111111111111111111111111', 'connection', 'evm', 12, '1000000', ?)`,
+				)
+				.bind(now),
+			// 3. Pending on healthy active Alchemy chain (scanned 20m ago -> MUST scan for 15m recovery)
+			db
+				.prepare(
+					"INSERT INTO orders (id, external_order_id, status, amount_minor, currency, currency_decimals, payment_asset_id, received_amount_units, expires_at, last_payment_scan_at, created_at, updated_at) VALUES ('tier-pending-alchemy-stale', 'tier-pending-alchemy-stale', 'pending', '100', 'USD', 2, 'asset-bsc-usdc', '0', ?, ?, ?, ?)",
+				)
+				.bind(now + 600_000, twentyMinutesAgo, now, now),
+			db
+				.prepare(
+					`INSERT INTO order_payment_snapshots
+					 (order_id, receiving_method_id, receiving_method_name, rail_code, rail_kind,
+					  asset_id, asset_code, decimals, target_value, connection_id, adapter,
+					  required_confirmations, expected_amount_units, created_at)
+					 VALUES ('tier-pending-alchemy-stale', 'method-bsc', 'Primary BSC', 'bsc', 'chain', 'asset-bsc-usdc', 'USDC', 18,
+					  '0x1111111111111111111111111111111111111111', 'connection', 'evm', 12, '1000000', ?)`,
+				)
+				.bind(now),
+			// 4. Paid & expired on non-Alchemy chain (scanned 2m ago -> MUST NOT scan until 15m)
+			db
+				.prepare(
+					"INSERT INTO orders (id, external_order_id, status, amount_minor, currency, currency_decimals, payment_asset_id, received_amount_units, expires_at, paid_at, last_payment_scan_at, created_at, updated_at) VALUES ('tier-paid-fresh', 'tier-paid-fresh', 'paid', '100', 'USD', 2, 'asset', '1000000', ?, ?, ?, ?, ?)",
+				)
+				.bind(now - 600_000, now - 300_000, twoMinutesAgo, now - 900_000, now),
+			paymentSnapshot(db, "tier-paid-fresh", "TAddressPaidFresh", now),
+			db
+				.prepare(
+					"INSERT INTO orders (id, external_order_id, status, amount_minor, currency, currency_decimals, payment_asset_id, received_amount_units, expires_at, last_payment_scan_at, created_at, updated_at) VALUES ('tier-expired-fresh', 'tier-expired-fresh', 'expired', '100', 'USD', 2, 'asset', '0', ?, ?, ?, ?)",
+				)
+				.bind(now - 600_000, twoMinutesAgo, now - 900_000, now),
+			paymentSnapshot(db, "tier-expired-fresh", "TAddressExpiredFresh", now),
+			// 5. Pending on non-Alchemy chain (scanned 2m ago -> MUST scan at 1m cadence)
+			db
+				.prepare(
+					"INSERT INTO orders (id, external_order_id, status, amount_minor, currency, currency_decimals, payment_asset_id, received_amount_units, expires_at, last_payment_scan_at, created_at, updated_at) VALUES ('tier-pending-fallback', 'tier-pending-fallback', 'pending', '100', 'USD', 2, 'asset', '0', ?, ?, ?, ?)",
+				)
+				.bind(now + 600_000, twoMinutesAgo, now, now),
+			paymentSnapshot(db, "tier-pending-fallback", "TAddressFallback", now),
+			db.prepare(
+				"UPDATE system_settings SET value = '0' WHERE key = 'runtime.last_payment_scan_at'",
+			),
+		]);
+
+		const sendBatch = vi.fn().mockResolvedValue(undefined);
+		await runMaintenance(
+			{ DB: db, PAYMENT_QUEUE: { sendBatch } } as unknown as Env,
+			"* * * * *",
+			dependencies,
+			now,
+		);
+		const scannedIds = sendBatch.mock.calls
+			.flatMap(([messages]) => messages)
+			.filter(
+				(message: { body: { kind: string } }) =>
+					message.body.kind === "payment.scan",
+			)
+			.map((message: { body: { orderId: string } }) => message.body.orderId)
+			.sort();
+		expect(scannedIds).toEqual([
+			"tier-confirming-alchemy",
+			"tier-pending-alchemy-stale",
+			"tier-pending-fallback",
+		]);
+	});
 });
 
 function paymentSnapshot(

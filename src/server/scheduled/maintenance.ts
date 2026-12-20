@@ -295,6 +295,8 @@ async function loadDueMaintenanceWork(
 			   OR (o.status IN ('paid','overpaid') AND o.paid_at >= ?)
 			   OR (o.status = 'expired' AND o.updated_at >= ?))
 			  AND (o.last_payment_scan_at IS NULL OR o.last_payment_scan_at <= CASE
+			   WHEN o.status = 'confirming' THEN ?
+			   WHEN o.status IN ('paid','overpaid','expired') THEN ?
 			   WHEN source.id IS NOT NULL AND source.health_status = 'healthy' THEN ?
 			   ELSE ? END) LIMIT 1) AS payment_scan`,
 		)
@@ -311,6 +313,8 @@ async function loadDueMaintenanceWork(
 			now,
 			monitorSince,
 			monitorSince,
+			defaultScanBefore,
+			webhookRecoveryBefore,
 			webhookRecoveryBefore,
 			defaultScanBefore,
 		)
@@ -845,6 +849,8 @@ async function enqueuePaymentScans(
 		  OR (o.status = 'expired' AND o.updated_at >= ?)
 		 )
 		 AND (o.last_payment_scan_at IS NULL OR o.last_payment_scan_at <= CASE
+		  WHEN o.status = 'confirming' THEN ?
+		  WHEN o.status IN ('paid','overpaid','expired') THEN ?
 		  WHEN source.id IS NOT NULL AND source.health_status = 'healthy' THEN ?
 		  ELSE ? END)
 		 ORDER BY o.last_payment_scan_at ASC, o.created_at ASC, o.rowid ASC LIMIT ?`,
@@ -853,6 +859,8 @@ async function enqueuePaymentScans(
 			now,
 			monitorSince,
 			monitorSince,
+			defaultScanBefore,
+			webhookRecoveryBefore,
 			webhookRecoveryBefore,
 			defaultScanBefore,
 			batchSize,
