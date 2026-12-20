@@ -114,12 +114,19 @@ if (tool === "vite" && args[0] === "build") {
 				binding: "DB",
 				database_name: "gmpay-edge",
 				migrations_dir: "drizzle",
+				database_id: "829d88b0-299f-4269-8d91-ac97c05320fc",
 			},
 		]);
 		expect(config.r2_buckets).toEqual([
-			{ binding: "FILES", bucket_name: "gmpay-edge-files" },
+			{
+				binding: "FILES",
+				bucket_name: "gmpay-edge-files",
+				preview_bucket_name: "gmpay-edge-files",
+			},
 		]);
-		expect(config.kv_namespaces).toEqual([{ binding: "CACHE" }]);
+		expect(config.kv_namespaces).toEqual([
+			{ binding: "CACHE", id: "b61586b243af49e5b064ae543736d2ce" },
+		]);
 		expect(config.queues?.producers).toEqual([
 			{ binding: "WEBHOOK_QUEUE", queue: "gmpay-edge-webhooks" },
 			{ binding: "PAYMENT_QUEUE", queue: "gmpay-edge-payments" },
@@ -130,7 +137,7 @@ if (tool === "vite" && args[0] === "build") {
 				max_batch_size: 10,
 				max_batch_timeout: 1,
 				max_concurrency: 5,
-				max_retries: 8,
+				max_retries: 2,
 				retry_delay: 15,
 				dead_letter_queue: "gmpay-edge-webhooks-dlq",
 			},
@@ -139,12 +146,12 @@ if (tool === "vite" && args[0] === "build") {
 				max_batch_size: 10,
 				max_batch_timeout: 1,
 				max_concurrency: 2,
-				max_retries: 5,
+				max_retries: 2,
 				retry_delay: 15,
 				dead_letter_queue: "gmpay-edge-payments-dlq",
 			},
 		]);
-		expect(config.triggers?.crons).toEqual(["* * * * *"]);
+		expect(config.triggers?.crons).toEqual(["*/15 * * * *"]);
 	});
 
 	it("keeps deployment commands direct", async () => {

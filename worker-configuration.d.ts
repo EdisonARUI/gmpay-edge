@@ -8,6 +8,7 @@ interface __BaseEnv_Env {
 	EMAIL: SendEmail;
 	WEBHOOK_QUEUE: Queue;
 	PAYMENT_QUEUE: Queue;
+	WEBHOOK_TRUSTED_HOSTS?: string;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {

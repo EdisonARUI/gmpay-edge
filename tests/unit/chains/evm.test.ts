@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EvmAdapter } from "#/integrations/chains/evm";
+import { JsonRpcRequestError } from "#/integrations/chains/json-rpc";
 
 const recipient = "0x1111111111111111111111111111111111111111";
 const sender = "0x2222222222222222222222222222222222222222";
@@ -630,6 +631,18 @@ describe("EVM adapter", () => {
 			detail: "EVM health check failed: network",
 		});
 		expect(health.detail).not.toContain("provider-secret-and-url");
+	});
+
+	it("classifies public RPC HTTP 400/422 query rejections as retryable failover errors", () => {
+		const instance = adapter();
+		for (const status of [400, 404, 408, 413, 422]) {
+			const kind = instance.classifyError(new JsonRpcRequestError(status));
+			expect(kind).toBe("rate_limit");
+			expect(instance.isRetryable(kind)).toBe(true);
+		}
+		expect(instance.classifyError(new JsonRpcRequestError(401))).toBe(
+			"authentication",
+		);
 	});
 });
 

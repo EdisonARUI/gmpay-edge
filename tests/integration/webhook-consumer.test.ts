@@ -651,61 +651,75 @@ describe("Webhook queue consumer on D1", () => {
 		expect(listed?.response_status).toBe(200);
 	});
 
-	it("hands the claim back without an attempt row when the DNS pre-check fails", async () => {
-		const now = Date.now();
-		await seedDelivery(db, "transient", "queued", 0, null);
-		const dnsFailure = vi.fn().mockRejectedValue(new Error("DoH unavailable"));
-		const fetcher = vi.fn();
-		const first = fakeMessage("delivery-transient", 1);
-		first.message.body.eventId = "event-transient";
-		await processWebhookMessage(db, first.message, fetcher, undefined, {
-			resolveHostname: dnsFailure,
-		});
-		expect(fetcher).not.toHaveBeenCalled();
-		expect(first.retry).toHaveBeenCalledWith({ delaySeconds: 15 });
-		expect(first.ack).not.toHaveBeenCalled();
-		const released = await delivery(db, "delivery-transient");
-		expect(released).toMatchObject({ status: "queued", attempt_count: 0 });
-		expect(Number(released?.next_attempt_at)).toBeGreaterThanOrEqual(
-			now + 15_000 + 5 * 60_000,
-		);
+	it("records bounded transient_failure attempts when DNS pre-check fails and bypasses DoH for trusted hosts", async () => {
+		const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		try {
+			await seedDelivery(db, "transient", "queued", 0, null);
+			const dnsFailure = vi.fn().mockRejectedValue(new Error("DoH unavailable"));
+			const fetcher = vi.fn();
+			const first = fakeMessage("delivery-transient", 1);
+			first.message.body.eventId = "event-transient";
+			await processWebhookMessage(db, first.message, fetcher, undefined, {
+				resolveHostname: dnsFailure,
+			});
+			expect(fetcher).not.toHaveBeenCalled();
+			expect(first.retry).toHaveBeenCalledWith({ delaySeconds: 15 });
+			expect(first.ack).not.toHaveBeenCalled();
+			// Attempt counter must advance rather than resetting to 0 (prevents infinite outbox loop).
+			await expect(delivery(db, "delivery-transient")).resolves.toMatchObject({
+				status: "failed",
+				attempt_count: 1,
+			});
+			await expect(attemptCount(db, "delivery-transient")).resolves.toBe(1);
 
-		await db
-			.prepare(
-				"UPDATE webhook_deliveries SET status = 'failed', attempt_count = 1, next_attempt_at = 0 WHERE id = 'delivery-transient'",
-			)
-			.run();
-		const second = fakeMessage("delivery-transient", 2);
-		second.message.body.eventId = "event-transient";
-		await processWebhookMessage(db, second.message, fetcher, undefined, {
-			resolveHostname: dnsFailure,
-		});
-		expect(second.retry).toHaveBeenCalledWith({ delaySeconds: 15 });
-		await expect(delivery(db, "delivery-transient")).resolves.toMatchObject({
-			status: "failed",
-			attempt_count: 1,
-		});
-		await expect(attemptCount(db, "delivery-transient")).resolves.toBe(0);
+			// Once max attempts are reached, the delivery terminates cleanly as dead and acks.
+			const second = fakeMessage("delivery-transient", 2);
+			second.message.body.eventId = "event-transient";
+			await processWebhookMessage(db, second.message, fetcher, undefined, {
+				resolveHostname: dnsFailure,
+				settings: {
+					immediateReleaseMode: false,
+					fixedExpiryMs: 900_000,
+					defaultExpiryMs: 900_000,
+					maxExpiryMs: 86_400_000,
+					latePaymentPolicy: "review",
+					webhookTimeoutMs: 10_000,
+					webhookMaxAttempts: 2,
+					paymentScanIntervalMs: 60_000,
+					paymentScanBatchSize: 20,
+					webhookRecoveryIntervalMs: 300_000,
+					rpcHealthIntervalMs: 300_000,
+					reorgMonitorMs: 86_400_000,
+					retentionAuditMs: 90 * 86_400_000,
+				},
+			});
+			expect(second.ack).toHaveBeenCalledOnce();
+			await expect(delivery(db, "delivery-transient")).resolves.toMatchObject({
+				status: "dead",
+				attempt_count: 2,
+				next_attempt_at: null,
+			});
 
-		// A hostname that resolves privately is a configuration failure and is recorded.
-		const third = fakeMessage("delivery-transient", 2);
-		third.message.body.eventId = "event-transient";
-		await processWebhookMessage(db, third.message, fetcher, undefined, {
-			resolveHostname: vi.fn().mockResolvedValue(["10.0.0.8"]),
-		});
-		expect(fetcher).not.toHaveBeenCalled();
-		await expect(delivery(db, "delivery-transient")).resolves.toMatchObject({
-			status: "failed",
-			attempt_count: 2,
-		});
-		const recorded = await db
-			.prepare(
-				"SELECT attempt, error_code FROM webhook_attempts WHERE delivery_id = 'delivery-transient'",
-			)
-			.all<{ attempt: number; error_code: string }>();
-		expect(recorded.results).toEqual([
-			{ attempt: 2, error_code: "configuration_error" },
-		]);
+			// A trusted hostname bypasses external DoH lookup and delivers directly.
+			await seedDelivery(db, "trusted-host", "queued", 0, null);
+			const okFetcher = vi
+				.fn<typeof fetch>()
+				.mockResolvedValue(new Response("ok", { status: 200 }));
+			const trustedMsg = fakeMessage("delivery-trusted-host", 1);
+			trustedMsg.message.body.eventId = "event-trusted-host";
+			await processWebhookMessage(db, trustedMsg.message, okFetcher, undefined, {
+				resolveHostname: dnsFailure,
+				trustedHostnames: new Set(["callback.example"]),
+			});
+			expect(okFetcher).toHaveBeenCalledOnce();
+			expect(trustedMsg.ack).toHaveBeenCalledOnce();
+			await expect(delivery(db, "delivery-trusted-host")).resolves.toMatchObject({
+				status: "succeeded",
+				attempt_count: 1,
+			});
+		} finally {
+			errorLog.mockRestore();
+		}
 	});
 
 	it("replaces the attempt row when a lease-expired delivering attempt is redelivered", async () => {

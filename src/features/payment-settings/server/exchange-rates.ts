@@ -364,13 +364,30 @@ export async function refreshRateCategoryIfDue(
 			now - cryptoConfiguration.lastSyncedAt < cryptoConfiguration.intervalMs
 		)
 			return null;
-		return assertScheduledRateResult(
-			await refreshExchangeRates(db, request, now, {
-				category,
-				provider: cryptoConfiguration.provider,
-				configuration: cryptoConfiguration,
-			}),
-		);
+		const result = await refreshExchangeRates(db, request, now, {
+			category,
+			provider: cryptoConfiguration.provider,
+			configuration: cryptoConfiguration,
+		});
+		if (isNonRetryableRateSyncFailure(result)) {
+			await saveRateSyncConfiguration(
+				db,
+				"crypto",
+				{ ...cryptoConfiguration, lastSyncedAt: now },
+				null,
+				now,
+			);
+			console.warn(
+				JSON.stringify({
+					event: "crypto_rate_sync_deferred",
+					provider: cryptoConfiguration.provider,
+					failed: result.failed,
+					codes: [...new Set(result.failures.map((f) => f.code))],
+				}),
+			);
+			return result;
+		}
+		return assertScheduledRateResult(result);
 	}
 	const fiatConfiguration =
 		(configuration as FiatRateSyncConfiguration | undefined) ??
@@ -383,12 +400,43 @@ export async function refreshRateCategoryIfDue(
 			now - fiatConfiguration.lastSyncedAt < fiatConfiguration.intervalMs)
 	)
 		return null;
-	return assertScheduledRateResult(
-		await refreshExchangeRates(db, request, now, {
-			category,
-			apiKey: fiatConfiguration.credentials.apiKey,
-			configuration: fiatConfiguration,
-		}),
+	const fiatResult = await refreshExchangeRates(db, request, now, {
+		category,
+		apiKey: fiatConfiguration.credentials.apiKey,
+		configuration: fiatConfiguration,
+	});
+	if (isNonRetryableRateSyncFailure(fiatResult)) {
+		await saveRateSyncConfiguration(
+			db,
+			"fiat",
+			{ ...fiatConfiguration, lastSyncedAt: now },
+			null,
+			now,
+		);
+		console.warn(
+			JSON.stringify({
+				event: "fiat_rate_sync_deferred",
+				provider: fiatConfiguration.provider,
+				failed: fiatResult.failed,
+				codes: [...new Set(fiatResult.failures.map((f) => f.code))],
+			}),
+		);
+		return fiatResult;
+	}
+	return assertScheduledRateResult(fiatResult);
+}
+
+const nonRetryableRateSyncCodes = new Set(["http_401", "http_403", "http_451"]);
+
+function isNonRetryableRateSyncFailure(
+	result: Awaited<ReturnType<typeof refreshExchangeRates>>,
+) {
+	return (
+		result.updated === 0 &&
+		result.failed > 0 &&
+		result.failures.every((failure) =>
+			nonRetryableRateSyncCodes.has(failure.code),
+		)
 	);
 }
 

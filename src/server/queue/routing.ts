@@ -10,6 +10,7 @@ import type {
 import { processWebhookMessage } from "#/features/webhooks/server/consumer";
 import type { WebhookQueueMessage } from "#/features/webhooks/types";
 import { isRecord } from "#/lib/is-record";
+import { parseTrustedWebhookHostnames } from "#/lib/webhook-url";
 import { loadOperationalSettings } from "#/server/operational-settings";
 import { handlePaymentMaintenance } from "#/server/queue/payment-maintenance";
 import { handlePaymentProviderEvent } from "#/server/queue/payment-provider-event";
@@ -214,9 +215,13 @@ async function processQueueMessage(
 			context.settings,
 			context.runtime,
 		]);
+		const trustedHostnames = parseTrustedWebhookHostnames(
+			env.WEBHOOK_TRUSTED_HOSTS,
+		);
 		return processWebhookMessage(env.DB, message, fetch, env.WEBHOOK_QUEUE, {
 			...(settings ? { settings } : {}),
 			...(runtime ? { runtime } : {}),
+			...(trustedHostnames.size ? { trustedHostnames } : {}),
 		});
 	}
 	if (isPaymentScanQueueMessage(message))

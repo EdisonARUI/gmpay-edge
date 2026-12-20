@@ -16,8 +16,11 @@
 	],
 	"r2_buckets": [{ "binding": "FILES", "bucket_name": "gmpay-edge-files","preview_bucket_name": "gmpay-edge-files" }],
 	"kv_namespaces": [
-		{ "binding": "CACHE","id": "c9bf07abf36c45c6a6dad13bbdec4a99" }
+		{ "binding": "CACHE", "id": "b61586b243af49e5b064ae543736d2ce" }
 	],
+	"vars": {
+		"WEBHOOK_TRUSTED_HOSTS": "roammac.com"
+	},
 	"send_email": [{ "name": "EMAIL" }],
 	"queues": {
 		"producers": [
@@ -30,7 +33,7 @@
 				"max_batch_size": 10,
 				"max_batch_timeout": 1,
 				"max_concurrency": 5,
-				"max_retries": 8,
+				"max_retries": 2,
 				"retry_delay": 15,
 				"dead_letter_queue": "gmpay-edge-webhooks-dlq"
 			},
@@ -39,11 +42,11 @@
 				"max_batch_size": 10,
 				"max_batch_timeout": 1,
 				"max_concurrency": 2,
-				"max_retries": 5,
+				"max_retries": 2,
 				"retry_delay": 15,
 				"dead_letter_queue": "gmpay-edge-payments-dlq"
 			}
 		]
 	},
-	"triggers": { "crons": ["* * * * *"] }
+	"triggers": { "crons": ["*/15 * * * *"] }
 }

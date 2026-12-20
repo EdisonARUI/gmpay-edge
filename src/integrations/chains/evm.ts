@@ -431,6 +431,17 @@ export class EvmAdapter implements PaymentAdapter<EvmConfig> {
 			if (error.status === 401 || error.status === 403) return "authentication";
 			if (error.status === 429) return "rate_limit";
 			if (error.status >= 500) return "network";
+			// Public EVM RPC nodes frequently reject eth_getLogs windows or heavy
+			// queries with HTTP 400/404/408/413/422; classify as failover-eligible
+			// rather than aborting before trying remaining healthy candidate RPCs.
+			if (
+				error.status === 400 ||
+				error.status === 404 ||
+				error.status === 408 ||
+				error.status === 413 ||
+				error.status === 422
+			)
+				return "rate_limit";
 			return error.rpcCode === -32602 ? "configuration" : "permanent";
 		}
 		if (

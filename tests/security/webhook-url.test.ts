@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	assertSafeResolvedWebhookUrl,
 	isSafeWebhookUrl,
+	parseTrustedWebhookHostnames,
+	resolveWebhookHostname,
 } from "#/lib/webhook-url";
 
 describe("webhook URL validation", () => {
@@ -65,5 +67,48 @@ describe("webhook URL validation", () => {
 				async () => [],
 			),
 		).resolves.toBe(false);
+	});
+
+	it("allows trusted public HTTPS hosts without external DoH while still blocking unsafe URLs", async () => {
+		const trusted = parseTrustedWebhookHostnames("RoamMac.com., pay.example.com");
+		expect(trusted.has("roammac.com")).toBe(true);
+		const resolver = vi.fn().mockRejectedValue(new Error("DoH should not run"));
+		await expect(
+			assertSafeResolvedWebhookUrl(
+				"https://roammac.com/api/gmpay-notify",
+				resolver,
+				trusted,
+			),
+		).resolves.toBe(true);
+		expect(resolver).not.toHaveBeenCalled();
+		await expect(
+			assertSafeResolvedWebhookUrl(
+				"http://roammac.com/api/gmpay-notify",
+				resolver,
+				trusted,
+			),
+		).resolves.toBe(false);
+		await expect(
+			assertSafeResolvedWebhookUrl(
+				"https://127.0.0.1/api/gmpay-notify",
+				resolver,
+				new Set(["127.0.0.1"]),
+			),
+		).resolves.toBe(false);
+	});
+
+	it("falls back to secondary DoH provider when primary DoH fails", async () => {
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(new Response("err", { status: 502 }))
+			.mockResolvedValueOnce(new Response("err", { status: 502 }))
+			.mockResolvedValueOnce(
+				Response.json({ Status: 0, Answer: [{ type: 1, data: "104.21.21.170" }] }),
+			)
+			.mockResolvedValueOnce(Response.json({ Status: 0, Answer: [] }));
+		await expect(
+			resolveWebhookHostname("roammac.com", fetcher),
+		).resolves.toEqual(["104.21.21.170"]);
+		expect(fetcher).toHaveBeenCalledTimes(4);
 	});
 });

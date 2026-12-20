@@ -45,8 +45,6 @@ const callbackSnapshotSchema = z.object({
 // DoH resolution (3s) and the surrounding D1 round trips run inside the lease
 // in addition to the merchant fetch timeout.
 const CLAIM_LEASE_MARGIN_MS = 15_000;
-// Queue redelivery delay for infrastructure failures; the attempt is not consumed.
-const TRANSIENT_RETRY_DELAY_MS = 15_000;
 const ENQUEUE_LEASE_MS = 5 * 60_000;
 
 /** A permanent delivery-configuration failure that consumes an attempt. */
@@ -66,6 +64,7 @@ export async function processWebhookMessage(
 		settings?: Awaited<ReturnType<typeof loadOperationalSettings>>;
 		runtime?: RuntimeConfig;
 		resolveHostname?: WebhookHostnameResolver;
+		trustedHostnames?: ReadonlySet<string>;
 	} = {},
 ) {
 	const settings = context.settings ?? (await loadOperationalSettings(db));
@@ -132,24 +131,41 @@ export async function processWebhookMessage(
 			(fetcher === fetch ? resolveWebhookHostname : undefined);
 		if (
 			resolveHostname &&
-			!(await assertSafeResolvedWebhookUrl(delivery.url, resolveHostname))
+			!(await assertSafeResolvedWebhookUrl(
+				delivery.url,
+				resolveHostname,
+				context.trustedHostnames,
+			))
 		)
 			throw new WebhookConfigurationError(
 				"Webhook delivery hostname did not resolve publicly",
 			);
 		result = await deliverWebhook(delivery, fetcher, settings.webhookTimeoutMs);
 	} catch (error) {
-		if (!(error instanceof WebhookConfigurationError)) {
-			// D1 read or DoH lookup failure: nothing reached the merchant, so hand the
-			// claim back and let the Queue redeliver the same attempt number.
-			await releaseWebhookClaim(db, message.body.deliveryId, attempt);
-			message.retry({ delaySeconds: TRANSIENT_RETRY_DELAY_MS / 1_000 });
-			return { success: false as const, errorCode: "transient_failure" };
+		const isConfigError = error instanceof WebhookConfigurationError;
+		const errorMessage = error instanceof Error ? error.message : String(error);
+		if (!isConfigError) {
+			console.error(
+				JSON.stringify({
+					event: "webhook_delivery_precheck_failed",
+					deliveryId: message.body.deliveryId,
+					eventId: message.body.eventId,
+					attempt,
+					errorName: error instanceof Error ? error.name : "UnknownError",
+					errorMessage: errorMessage.slice(0, 240),
+				}),
+			);
 		}
+		// Record transient pre-check failures as bounded attempts so a broken DoH
+		// endpoint or recurring fault cannot reset attempt_count to 0 and loop
+		// forever across Queue retries and Cron outbox sweeps.
 		result = {
 			success: false as const,
 			durationMs: Date.now() - startedAt,
-			errorCode: "configuration_error",
+			errorCode: isConfigError ? "configuration_error" : "transient_failure",
+			...(!isConfigError && errorMessage
+				? { responseExcerpt: errorMessage.slice(0, 240) }
+				: {}),
 		};
 	}
 	const now = Date.now();
@@ -240,36 +256,6 @@ export async function processWebhookMessage(
 	}
 	message.ack();
 	return result;
-}
-
-/**
- * Returns a claimed delivery to its pre-claim state (`queued` for the first
- * attempt, otherwise `failed`) without recording an attempt. The row stays
- * leased past the Queue redelivery delay so the outbox sweep only takes over
- * when the redelivery does not arrive.
- */
-async function releaseWebhookClaim(
-	db: D1Database,
-	deliveryId: string,
-	attempt: number,
-) {
-	const now = Date.now();
-	await db
-		.prepare(
-			`UPDATE webhook_deliveries
-			 SET status = CASE WHEN ? = 1 THEN 'queued' ELSE 'failed' END,
-			 attempt_count = ? - 1, next_attempt_at = ?, updated_at = ?
-			 WHERE id = ? AND status = 'delivering' AND attempt_count = ?`,
-		)
-		.bind(
-			attempt,
-			attempt,
-			now + TRANSIENT_RETRY_DELAY_MS + ENQUEUE_LEASE_MS,
-			now,
-			deliveryId,
-			attempt,
-		)
-		.run();
 }
 
 const sensitivePairPattern =

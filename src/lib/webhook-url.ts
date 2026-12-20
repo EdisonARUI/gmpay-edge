@@ -55,42 +55,75 @@ const dnsResponseSchema = z.object({
 
 export type WebhookHostnameResolver = (hostname: string) => Promise<string[]>;
 
+export function parseTrustedWebhookHostnames(
+	raw: string | null | undefined,
+): ReadonlySet<string> {
+	if (!raw) return new Set();
+	const hosts = new Set<string>();
+	for (const part of raw.split(/[\s,;]+/)) {
+		const normalized = part.trim().toLowerCase().replace(/\.+$/, "");
+		if (normalized) hosts.add(normalized);
+	}
+	return hosts;
+}
+
 export async function assertSafeResolvedWebhookUrl(
 	value: string,
 	resolveHostname: WebhookHostnameResolver,
+	trustedHostnames?: ReadonlySet<string>,
 ) {
 	if (!isSafeWebhookUrl(value)) return false;
-	const hostname = new URL(value).hostname.replace(/^\[|\]$/g, "");
+	const hostname = new URL(value).hostname
+		.replace(/^\[|\]$/g, "")
+		.toLowerCase()
+		.replace(/\.+$/, "");
 	if (isIpAddress(hostname)) return isPublicIpAddress(hostname);
+	if (trustedHostnames?.has(hostname)) return true;
 	const addresses = await resolveHostname(hostname);
 	return addresses.length > 0 && addresses.every(isPublicIpAddress);
 }
+
+const dohEndpoints = [
+	(hostname: string, type: "A" | "AAAA") =>
+		`https://dns.google/resolve?name=${encodeURIComponent(hostname)}&type=${type}`,
+	(hostname: string, type: "A" | "AAAA") =>
+		`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(hostname)}&type=${type}`,
+] as const;
 
 export async function resolveWebhookHostname(
 	hostname: string,
 	fetcher: typeof fetch = fetch,
 ) {
-	const responses = await Promise.all(
-		["A", "AAAA"].map((type) =>
-			fetcher(
-				`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(hostname)}&type=${type}`,
-				{
-					headers: { accept: "application/dns-json" },
-					redirect: "error",
-					signal: AbortSignal.timeout(3_000),
-				},
-			),
-		),
-	);
-	const addresses: string[] = [];
-	for (const response of responses) {
-		if (!response.ok) throw new Error("Webhook DNS resolution failed");
-		const result = dnsResponseSchema.parse(await response.json());
-		if (result.Status !== 0) continue;
-		for (const answer of result.Answer ?? [])
-			if (answer.type === 1 || answer.type === 28) addresses.push(answer.data);
+	const errors: string[] = [];
+	for (const buildUrl of dohEndpoints) {
+		try {
+			const responses = await Promise.all(
+				(["A", "AAAA"] as const).map((type) =>
+					fetcher(buildUrl(hostname, type), {
+						headers: { accept: "application/dns-json" },
+						redirect: "error",
+						signal: AbortSignal.timeout(3_000),
+					}),
+				),
+			);
+			const addresses: string[] = [];
+			for (const response of responses) {
+				if (!response.ok)
+					throw new Error(`DoH HTTP ${response.status}`);
+				const result = dnsResponseSchema.parse(await response.json());
+				if (result.Status !== 0) continue;
+				for (const answer of result.Answer ?? [])
+					if (answer.type === 1 || answer.type === 28)
+						addresses.push(answer.data);
+			}
+			return addresses;
+		} catch (error) {
+			errors.push(error instanceof Error ? error.message : String(error));
+		}
 	}
-	return addresses;
+	throw new Error(
+		`Webhook DNS resolution failed (${errors.join("; ")})`,
+	);
 }
 
 function isIpAddress(hostname: string) {
