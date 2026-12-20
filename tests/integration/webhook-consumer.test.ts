@@ -652,10 +652,14 @@ describe("Webhook queue consumer on D1", () => {
 	});
 
 	it("records bounded transient_failure attempts when DNS pre-check fails and bypasses DoH for trusted hosts", async () => {
-		const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const errorLog = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
 		try {
 			await seedDelivery(db, "transient", "queued", 0, null);
-			const dnsFailure = vi.fn().mockRejectedValue(new Error("DoH unavailable"));
+			const dnsFailure = vi
+				.fn()
+				.mockRejectedValue(new Error("DoH unavailable"));
 			const fetcher = vi.fn();
 			const first = fakeMessage("delivery-transient", 1);
 			first.message.body.eventId = "event-transient";
@@ -707,13 +711,21 @@ describe("Webhook queue consumer on D1", () => {
 				.mockResolvedValue(new Response("ok", { status: 200 }));
 			const trustedMsg = fakeMessage("delivery-trusted-host", 1);
 			trustedMsg.message.body.eventId = "event-trusted-host";
-			await processWebhookMessage(db, trustedMsg.message, okFetcher, undefined, {
-				resolveHostname: dnsFailure,
-				trustedHostnames: new Set(["callback.example"]),
-			});
+			await processWebhookMessage(
+				db,
+				trustedMsg.message,
+				okFetcher,
+				undefined,
+				{
+					resolveHostname: dnsFailure,
+					trustedHostnames: new Set(["callback.example"]),
+				},
+			);
 			expect(okFetcher).toHaveBeenCalledOnce();
 			expect(trustedMsg.ack).toHaveBeenCalledOnce();
-			await expect(delivery(db, "delivery-trusted-host")).resolves.toMatchObject({
+			await expect(
+				delivery(db, "delivery-trusted-host"),
+			).resolves.toMatchObject({
 				status: "succeeded",
 				attempt_count: 1,
 			});

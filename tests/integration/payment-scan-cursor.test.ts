@@ -125,7 +125,7 @@ describe("payment scan cursor, health, and unattributed transfers", () => {
 					case "eth_blockNumber":
 						return rpc("0xa");
 					case "eth_getLogs":
-						return new Response("bad request", { status: 400 });
+						return new Response("method not allowed", { status: 405 });
 					case "eth_getTransactionByHash":
 						return rpc({
 							blockHash: "0xblock",

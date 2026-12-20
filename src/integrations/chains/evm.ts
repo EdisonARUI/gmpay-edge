@@ -451,6 +451,8 @@ export class EvmAdapter implements PaymentAdapter<EvmConfig> {
 			return "invalid_response";
 		if (error instanceof TypeError || error instanceof DOMException)
 			return "network";
+		if (error instanceof Error && /too many subrequests/i.test(error.message))
+			return "rate_limit";
 		return "permanent";
 	}
 	isRetryable(kind: AdapterErrorKind) {

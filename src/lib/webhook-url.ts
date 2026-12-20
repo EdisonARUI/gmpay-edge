@@ -108,8 +108,7 @@ export async function resolveWebhookHostname(
 			);
 			const addresses: string[] = [];
 			for (const response of responses) {
-				if (!response.ok)
-					throw new Error(`DoH HTTP ${response.status}`);
+				if (!response.ok) throw new Error(`DoH HTTP ${response.status}`);
 				const result = dnsResponseSchema.parse(await response.json());
 				if (result.Status !== 0) continue;
 				for (const answer of result.Answer ?? [])
@@ -121,9 +120,7 @@ export async function resolveWebhookHostname(
 			errors.push(error instanceof Error ? error.message : String(error));
 		}
 	}
-	throw new Error(
-		`Webhook DNS resolution failed (${errors.join("; ")})`,
-	);
+	throw new Error(`Webhook DNS resolution failed (${errors.join("; ")})`);
 }
 
 function isIpAddress(hostname: string) {

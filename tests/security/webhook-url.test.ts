@@ -70,7 +70,9 @@ describe("webhook URL validation", () => {
 	});
 
 	it("allows trusted public HTTPS hosts without external DoH while still blocking unsafe URLs", async () => {
-		const trusted = parseTrustedWebhookHostnames("RoamMac.com., pay.example.com");
+		const trusted = parseTrustedWebhookHostnames(
+			"RoamMac.com., pay.example.com",
+		);
 		expect(trusted.has("roammac.com")).toBe(true);
 		const resolver = vi.fn().mockRejectedValue(new Error("DoH should not run"));
 		await expect(
@@ -103,7 +105,10 @@ describe("webhook URL validation", () => {
 			.mockResolvedValueOnce(new Response("err", { status: 502 }))
 			.mockResolvedValueOnce(new Response("err", { status: 502 }))
 			.mockResolvedValueOnce(
-				Response.json({ Status: 0, Answer: [{ type: 1, data: "104.21.21.170" }] }),
+				Response.json({
+					Status: 0,
+					Answer: [{ type: 1, data: "104.21.21.170" }],
+				}),
 			)
 			.mockResolvedValueOnce(Response.json({ Status: 0, Answer: [] }));
 		await expect(

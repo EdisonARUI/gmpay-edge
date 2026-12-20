@@ -643,6 +643,9 @@ describe("EVM adapter", () => {
 		expect(instance.classifyError(new JsonRpcRequestError(401))).toBe(
 			"authentication",
 		);
+		expect(instance.classifyError(new Error("Too many subrequests."))).toBe(
+			"rate_limit",
+		);
 	});
 });
 

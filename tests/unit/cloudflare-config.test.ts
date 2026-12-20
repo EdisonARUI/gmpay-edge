@@ -143,7 +143,7 @@ if (tool === "vite" && args[0] === "build") {
 			},
 			{
 				queue: "gmpay-edge-payments",
-				max_batch_size: 10,
+				max_batch_size: 1,
 				max_batch_timeout: 1,
 				max_concurrency: 2,
 				max_retries: 2,

@@ -166,9 +166,15 @@ export async function handlePaymentScan(
 			message.ack();
 			return;
 		}
+		const isSubrequestBudgetExhausted =
+			outcome.discoveryError.cause instanceof Error &&
+			/too many subrequests/i.test(outcome.discoveryError.cause.message);
 		const kind = candidate.adapter.classifyError(outcome.discoveryError.cause);
 		const retryable = candidate.adapter.isRetryable(kind);
-		const willFailover = retryable && index < candidates.length - 1;
+		const willFailover =
+			retryable &&
+			!isSubrequestBudgetExhausted &&
+			index < candidates.length - 1;
 		if (willFailover) failoverCount += 1;
 		if (isObservedProviderAdapter(candidate.adapter.id))
 			recordProviderOperation({
@@ -180,7 +186,11 @@ export async function handlePaymentScan(
 				durationMs: providerOperationDurationMs(startedAt),
 				failoverCount,
 			});
-		if (candidate.connectionId && connectionFaultKinds.has(kind))
+		if (
+			candidate.connectionId &&
+			connectionFaultKinds.has(kind) &&
+			!isSubrequestBudgetExhausted
+		)
 			await updateConnectionHealth(
 				env.DB,
 				candidate.connectionId,
@@ -195,6 +205,7 @@ export async function handlePaymentScan(
 			outcome.transactions,
 			runtime,
 		);
+		if (isSubrequestBudgetExhausted) break;
 		if (!retryable) {
 			await recordPaymentScanIssue(env.DB, message.body, kind);
 			message.ack();
