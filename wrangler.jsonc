@@ -19,7 +19,7 @@
 		{ "binding": "CACHE", "id": "b61586b243af49e5b064ae543736d2ce" }
 	],
 	"vars": {
-		"WEBHOOK_TRUSTED_HOSTS": "roammac.com"
+		"WEBHOOK_TRUSTED_HOSTS": "roammac.com,roamapi.com"
 	},
 	"send_email": [{ "name": "EMAIL" }],
 	"queues": {
